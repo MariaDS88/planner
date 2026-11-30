@@ -10,15 +10,24 @@
 <style>
 :root{--bg:#0b0b0f;--card:#16161d;--line:#2a2a35;--tx:#f2f2f5;--mut:#9a9aa8;--ac:#1fd1c1;--red:#ff4d5e}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 80px}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 90px}
 header{display:flex;gap:8px;align-items:center;padding:14px 16px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--line)}
 h1{font-size:20px;margin:0;flex:1}
 button,select,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
 button{cursor:pointer}button.pri{background:var(--ac);color:#04201d;border-color:var(--ac);font-weight:600}
-nav{display:flex;gap:6px;padding:10px 16px;overflow:auto}
-nav button.on{border-color:var(--ac);color:var(--ac)}
 main{padding:0 16px}
-.board{margin:14px 0 6px;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.05em}
+#msg{padding:8px 16px;color:var(--mut);font-size:13px}
+.group{margin:18px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;min-height:104px;cursor:pointer;display:flex;flex-direction:column;gap:4px}
+.tile.late{border-color:var(--red)}.tile.good{border-color:#1fd1c155}
+.tile .n{font-weight:600}
+.tile .s{font-size:13px;color:var(--mut)}
+.tile .nx{font-size:12px;color:var(--tx);margin-top:auto;opacity:.85;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tile.empty{opacity:.55;border-style:dashed}
+.bad{color:var(--red)}.ok{color:var(--ac)}
+.back{display:flex;align-items:center;gap:10px;margin:14px 0}
+.day{margin:16px 0 6px;color:var(--mut);font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:8px}
 .card.done{opacity:.5}.card.red{border-color:var(--red)}
 .row{display:flex;gap:8px;align-items:flex-start}
@@ -32,31 +41,28 @@ dialog::backdrop{background:#000a}
 label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
 input,select,textarea{width:100%}
 .fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;font-size:28px;padding:0}
-#msg{padding:8px 16px;color:var(--mut);font-size:13px}
 </style>
 </head>
 <body>
-<header><h1>Мій день</h1><button id="sync">⟳</button><button id="cfg">⚙</button></header>
-<nav id="tabs"></nav>
+<header><h1 id="ttl">Мій день</h1><button id="sync">⟳</button><button id="cfg">⚙</button></header>
 <div id="msg"></div>
 <main id="main"></main>
 <button class="fab pri" id="add">+</button>
 
 <dialog id="dlg"><form method="dialog" id="f">
 <label>Справа</label><textarea name="title" rows="2" required></textarea>
-<label>Дошка</label><input name="board" list="boards">
-<datalist id="boards"></datalist>
+<label>Куди</label><select name="board" id="boardSel"></select>
 <label>Статус</label>
 <select name="status"><option>треба зробити</option><option>чекає мене</option><option>зроблено</option><option>не зрозуміло</option></select>
 <label>День</label><input name="day" type="date">
 <label>Чат (де це робити)</label><input name="chat">
 <label>Посилання на чат</label><input name="chatUrl" type="url">
 <label>Нотатки</label><textarea name="notes" rows="2"></textarea>
-<div class="row" style="margin-top:14px"><button type="submit" class="pri" value="save">Зберегти</button><button type="button" id="del">Видалити</button><button type="button" id="cancel">Скасувати</button></div>
+<div class="row" style="margin-top:14px"><button type="submit" class="pri">Зберегти</button><button type="button" id="del">Видалити</button><button type="button" id="cancel">Скасувати</button></div>
 </form></dialog>
 
 <dialog id="cdlg"><form method="dialog">
-<label>Адреса n8n-вебхука</label><input id="url" type="url" placeholder="https://.../webhook/planner">
+<label>Адреса вебхука (Apps Script)</label><input id="url" type="url">
 <label>Секретне слово</label><input id="secret" type="password">
 <div class="row" style="margin-top:14px"><button class="pri" value="ok">Зберегти</button></div>
 </form></dialog>
@@ -65,67 +71,116 @@ input,select,textarea{width:100%}
 const $=s=>document.querySelector(s);
 const LS=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const SET=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-let state={tasks:JSON.parse(LS('tasks')||'[]'),content:JSON.parse(LS('content')||'[]')};
-let tab='tasks',editing=null;
-const today=()=>new Date().toISOString().slice(0,10);
-const api=async(body)=>{
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let data=JSON.parse(LS('data')||'null')||{today:'',groups:[],tasks:[]};
+let view=null,editing=null;
+const now=()=>new Date();
+const pad2=n=>String(n).padStart(2,'0');
+const dISO=d=>d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate());
+const todayISO=()=>dISO(now());
+const tiles=()=>data.groups.flatMap(g=>g.tiles.map(t=>({...t,group:g.name})));
+const tasksOf=k=>data.tasks.filter(t=>t.tile===k);
+const openTasks=k=>tasksOf(k).filter(t=>t.status!=='зроблено');
+const isLate=p=>!p.published&&p.time&&new Date(p.date+'T'+p.time.padStart(5,'0'))<now();
+
+async function api(body){
   const url=LS('url');if(!url)return null;
   const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({secret:LS('secret')||'',...body})});
-  if(!r.ok)throw new Error('HTTP '+r.status);return r.json();
-};
-const save=()=>{SET('tasks',JSON.stringify(state.tasks));SET('content',JSON.stringify(state.content))};
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const d=await r.json();if(d.error)throw new Error(d.error);return d;
+}
 async function sync(){
-  if(!LS('url')){$('#msg').textContent='Вебхук не підключено: справи зберігаються лише на цьому пристрої. Відкрий ⚙.';render();return}
+  if(!LS('url')){$('#msg').textContent='Таблиці не підключено. Відкрий ⚙.';render();return}
   $('#msg').textContent='Оновлюю...';
-  try{const d=await api({action:'list'});state.tasks=d.tasks||[];state.content=d.content||[];save();$('#msg').textContent='Оновлено '+new Date().toLocaleTimeString('uk');}
+  try{data=await api({action:'list'});SET('data',JSON.stringify(data));$('#msg').textContent='Оновлено '+now().toLocaleTimeString('uk',{hour:'2-digit',minute:'2-digit'})}
   catch(e){$('#msg').textContent='Не вдалось оновити: '+e.message}
   render();
 }
-function tabs(){
-  const t=[['tasks','Справи'],['today','Сьогодні'],['content','Контент']];
-  $('#tabs').innerHTML=t.map(([k,n])=>`<button class="${tab===k?'on':''}" data-t="${k}">${n}</button>`).join('');
-  $('#tabs').onclick=e=>{const k=e.target.dataset.t;if(k){tab=k;render()}};
+
+function tileHTML(t){
+  const ot=openTasks(t.key),late=ot.filter(x=>x.day&&x.day<todayISO()).length;
+  const today=t.posts.filter(p=>p.date===todayISO()),pub=today.filter(p=>p.published).length;
+  const lateP=t.posts.filter(isLate).length;
+  let cls='tile',body='';
+  if(!t.hasSource){cls+=' empty';body='<div class="s">таблиці немає</div>'}
+  else if(t.error){body='<div class="s bad">помилка таблиці</div>'}
+  else{
+    if(lateP||late)cls+=' late';else if(today.length&&pub===today.length)cls+=' good';
+    const nx=t.posts.find(p=>!p.published);
+    body='<div class="s">Сьогодні: '+pub+'/'+today.length+' вийшло</div><div class="s">7 днів: '+t.posts.length+' постів</div>'+
+      (lateP?'<div class="s bad">не вийшло: '+lateP+'</div>':'')+
+      (nx?'<div class="nx">'+esc(nx.date===todayISO()?nx.time:nx.date.slice(5))+' '+esc(nx.topic)+'</div>':'');
+  }
+  if(ot.length){body+='<div class="s '+(late?'bad':'')+'">справ: '+ot.length+'</div>';cls=cls.replace(' empty','')}
+  return '<div class="'+cls+'" data-tile="'+esc(t.key)+'"><div class="n">'+esc(t.name)+'</div>'+body+'</div>';
 }
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function dayLabel(d){
+  if(d===todayISO())return 'Сьогодні';
+  if(d===dISO(new Date(now().getTime()+864e5)))return 'Завтра';
+  return new Date(d+'T12:00').toLocaleDateString('uk',{weekday:'short',day:'numeric',month:'long'});
+}
 function taskCard(t){
-  const late=t.status!=='зроблено'&&t.day&&t.day<today();
-  return `<div class="card ${t.status==='зроблено'?'done':''} ${late?'red':''}" data-id="${esc(t.id)}">
-  <div class="row"><input type="checkbox" ${t.status==='зроблено'?'checked':''} data-chk="${esc(t.id)}" style="width:22px;margin-top:3px"><div class="t" data-edit="${esc(t.id)}">${esc(t.title)}</div></div>
-  <div class="meta"><span class="chip">${esc(t.status)}</span>${t.day?`<span class="chip ${late?'bad':''}">${esc(t.day)}</span>`:''}
-  ${t.chat?(t.chatUrl?`<a href="${esc(t.chatUrl)}" target="_blank" rel="noopener">${esc(t.chat)}</a>`:esc(t.chat)):'<span style="color:var(--red)">чат не вказано</span>'}</div></div>`;
+  const late=t.status!=='зроблено'&&t.day&&t.day<todayISO();
+  return '<div class="card '+(t.status==='зроблено'?'done':'')+' '+(late?'red':'')+'">'+
+  '<div class="row"><input type="checkbox" '+(t.status==='зроблено'?'checked':'')+' data-chk="'+esc(t.id)+'" style="width:22px;margin-top:3px"><div class="t" data-edit="'+esc(t.id)+'">'+esc(t.title)+'</div></div>'+
+  '<div class="meta"><span class="chip">'+esc(t.status)+'</span>'+(t.day?'<span class="chip '+(late?'bad':'')+'">'+esc(t.day)+'</span>':'')+' '+
+  (t.chat?(t.chatUrl?'<a href="'+esc(t.chatUrl)+'" target="_blank" rel="noopener">'+esc(t.chat)+'</a>':esc(t.chat)):'<span class="bad">чат не вказано</span>')+'</div></div>';
 }
 function render(){
-  tabs();
   const m=$('#main');
-  if(tab==='content'){
-    if(!state.content.length){m.innerHTML='<p class="meta">Тут з\'являться пости з твоїх таблиць, коли вебхук віддаватиме розділ content.</p>';return}
-    const by={};state.content.forEach(c=>(by[c.network+' '+c.account]??=[]).push(c));
-    m.innerHTML=Object.entries(by).map(([k,a])=>`<div class="board">${esc(k)}</div>`+a.map(c=>`<div class="card"><div class="t">${esc(c.topic||c.text||'')}</div><div class="meta"><span class="chip ${c.published?'ok':''}">${esc(c.status)}</span>${esc(c.date||'')} ${esc(c.time||'')}</div></div>`).join('')).join('');
+  if(!view){
+    $('#ttl').textContent='Мій день';
+    m.innerHTML=data.groups.length?data.groups.map(g=>'<div class="group">'+esc(g.name)+'</div><div class="grid">'+g.tiles.map(tileHTML).join('')+'</div>').join(''):'<p class="meta">Підключи таблиці через ⚙.</p>';
     return;
   }
-  let list=state.tasks;if(tab==='today')list=list.filter(t=>t.day===today()||(t.day&&t.day<today()&&t.status!=='зроблено'));
-  const by={};list.forEach(t=>(by[t.board||'без дошки']??=[]).push(t));
-  m.innerHTML=Object.keys(by).length?Object.entries(by).map(([b,a])=>`<div class="board">${esc(b)}</div>`+a.map(taskCard).join('')).join(''):'<p class="meta">Справ немає.</p>';
-  $('#boards').innerHTML=[...new Set(state.tasks.map(t=>t.board))].filter(Boolean).map(b=>`<option>${esc(b)}</option>`).join('');
+  const t=tiles().find(x=>x.key===view);if(!t){view=null;return render()}
+  $('#ttl').textContent=t.name;
+  let h='<div class="back"><button id="back">← Назад</button><span class="meta">'+esc(t.group)+'</span></div>';
+  if(!t.hasSource)h+='<p class="meta">Для цієї плитки ще немає таблиці з постами.</p>';
+  else if(t.error)h+='<p class="bad">'+esc(t.error)+'</p>';
+  else if(!t.posts.length)h+='<p class="meta">На сьогодні й 7 днів вперед постів немає.</p>';
+  else{
+    let last='';
+    t.posts.forEach(p=>{
+      if(p.date!==last){h+='<div class="day">'+esc(dayLabel(p.date))+'</div>';last=p.date}
+      const late=isLate(p);
+      h+='<div class="card '+(late?'red':'')+'"><div class="t">'+esc(p.topic)+'</div><div class="meta"><span class="chip '+(p.published?'ok':late?'bad':'')+'">'+esc(late&&!p.published?p.status+' · не вийшов':p.status)+'</span>'+esc(p.time)+'</div></div>';
+    });
+  }
+  const ts=tasksOf(t.key);
+  h+='<div class="day">Справи</div>'+(ts.length?ts.map(taskCard).join(''):'<p class="meta">Справ немає.</p>');
+  m.innerHTML=h;
 }
 $('#main').onclick=async e=>{
-  const c=e.target.dataset.chk,ed=e.target.dataset.edit;
-  if(c){const t=state.tasks.find(x=>x.id===c);t.status=e.target.checked?'зроблено':'треба зробити';await push(t);render()}
-  if(ed)open(state.tasks.find(x=>x.id===ed));
+  const tl=e.target.closest('[data-tile]'),c=e.target.dataset.chk,ed=e.target.dataset.edit;
+  if(tl){view=tl.dataset.tile;scrollTo(0,0);return render()}
+  if(e.target.id==='back'){view=null;return render()}
+  if(c){const t=data.tasks.find(x=>x.id===c);t.status=e.target.checked?'зроблено':'треба зробити';await push(t);render()}
+  if(ed)open(data.tasks.find(x=>x.id===ed));
 };
+const FIELDS=['title','board','status','day','chat','chatUrl','notes'];
 function open(t){
-  editing=t||null;const f=$('#f');f.reset();
-  ['title','board','status','day','chat','chatUrl','notes'].forEach(k=>f[k].value=t?.[k]||(k==='status'?'треба зробити':''));
+  editing=t||null;const f=$('#f');
+  $('#boardSel').innerHTML=tiles().map(x=>'<option value="'+esc(x.key)+'">'+esc(x.group)+' / '+esc(x.name)+'</option>').join('');
+  f.reset();
+  FIELDS.forEach(k=>{
+    let v=t?t[k]:'';if(v==null)v='';
+    if(k==='board')v=(t&&t.tile)||view||'p-other';
+    if(k==='status'&&!t)v='треба зробити';
+    f[k].value=v;
+  });
   $('#del').style.display=t?'':'none';$('#dlg').showModal();
 }
-async function push(t){save();try{await api({action:'upsert',task:t})}catch(e){$('#msg').textContent='Не збереглось у таблиці: '+e.message}}
+async function push(t){SET('data',JSON.stringify(data));try{await api({action:'upsert',task:{id:t.id,board:t.board||t.tile,title:t.title,status:t.status,day:t.day,chat:t.chat,chatUrl:t.chatUrl,notes:t.notes}})}catch(e){$('#msg').textContent='Не збереглось у таблиці: '+e.message}}
 $('#add').onclick=()=>open(null);
 $('#cancel').onclick=()=>$('#dlg').close();
-$('#del').onclick=async()=>{state.tasks=state.tasks.filter(x=>x!==editing);save();try{await api({action:'delete',id:editing.id})}catch(e){}$('#dlg').close();render()};
+$('#del').onclick=async()=>{data.tasks=data.tasks.filter(x=>x!==editing);SET('data',JSON.stringify(data));try{await api({action:'delete',id:editing.id})}catch(e){}$('#dlg').close();render()};
 $('#f').onsubmit=async()=>{
   const f=$('#f'),o=editing||{id:'t'+Date.now()};
-  ['title','board','status','day','chat','chatUrl','notes'].forEach(k=>o[k]=f[k].value);
-  if(!editing)state.tasks.push(o);await push(o);render();
+  FIELDS.forEach(k=>o[k]=f[k].value);
+  o.tile=o.board;
+  if(!editing)data.tasks.push(o);
+  await push(o);render();
 };
 $('#cfg').onclick=()=>{$('#url').value=LS('url')||'';$('#secret').value=LS('secret')||'';$('#cdlg').showModal()};
 $('#cdlg').onclose=()=>{SET('url',$('#url').value.trim());SET('secret',$('#secret').value);sync()};
