@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Мій день</title>
+<style>
+:root{--bg:#0b0b0f;--card:#16161d;--line:#2a2a35;--tx:#f2f2f5;--mut:#9a9aa8;--ac:#1fd1c1;--red:#ff4d5e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 80px}
+header{display:flex;gap:8px;align-items:center;padding:14px 16px;position:sticky;top:0;background:var(--bg);z-index:5;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0;flex:1}
+button,select,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button{cursor:pointer}button.pri{background:var(--ac);color:#04201d;border-color:var(--ac);font-weight:600}
+nav{display:flex;gap:6px;padding:10px 16px;overflow:auto}
+nav button.on{border-color:var(--ac);color:var(--ac)}
+main{padding:0 16px}
+.board{margin:14px 0 6px;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:.05em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:8px}
+.card.done{opacity:.5}.card.red{border-color:var(--red)}
+.row{display:flex;gap:8px;align-items:flex-start}
+.t{flex:1;font-weight:500}
+.meta{color:var(--mut);font-size:13px;margin-top:4px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:1px 9px;font-size:12px;margin-right:4px}
+.chip.ok{color:var(--ac);border-color:var(--ac)}.chip.bad{color:var(--red);border-color:var(--red)}
+a{color:var(--ac)}
+dialog{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:16px;width:min(560px,94vw)}
+dialog::backdrop{background:#000a}
+label{display:block;margin:10px 0 4px;color:var(--mut);font-size:13px}
+input,select,textarea{width:100%}
+.fab{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;font-size:28px;padding:0}
+#msg{padding:8px 16px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>Мій день</h1><button id="sync">⟳</button><button id="cfg">⚙</button></header>
+<nav id="tabs"></nav>
+<div id="msg"></div>
+<main id="main"></main>
+<button class="fab pri" id="add">+</button>
+
+<dialog id="dlg"><form method="dialog" id="f">
+<label>Справа</label><textarea name="title" rows="2" required></textarea>
+<label>Дошка</label><input name="board" list="boards">
+<datalist id="boards"></datalist>
+<label>Статус</label>
+<select name="status"><option>треба зробити</option><option>чекає мене</option><option>зроблено</option><option>не зрозуміло</option></select>
+<label>День</label><input name="day" type="date">
+<label>Чат (де це робити)</label><input name="chat">
+<label>Посилання на чат</label><input name="chatUrl" type="url">
+<label>Нотатки</label><textarea name="notes" rows="2"></textarea>
+<div class="row" style="margin-top:14px"><button type="submit" class="pri" value="save">Зберегти</button><button type="button" id="del">Видалити</button><button type="button" id="cancel">Скасувати</button></div>
+</form></dialog>
+
+<dialog id="cdlg"><form method="dialog">
+<label>Адреса n8n-вебхука</label><input id="url" type="url" placeholder="https://.../webhook/planner">
+<label>Секретне слово</label><input id="secret" type="password">
+<div class="row" style="margin-top:14px"><button class="pri" value="ok">Зберегти</button></div>
+</form></dialog>
+
+<script>
+const $=s=>document.querySelector(s);
+const LS=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const SET=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let state={tasks:JSON.parse(LS('tasks')||'[]'),content:JSON.parse(LS('content')||'[]')};
+let tab='tasks',editing=null;
+const today=()=>new Date().toISOString().slice(0,10);
+const api=async(body)=>{
+  const url=LS('url');if(!url)return null;
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({secret:LS('secret')||'',...body})});
+  if(!r.ok)throw new Error('HTTP '+r.status);return r.json();
+};
+const save=()=>{SET('tasks',JSON.stringify(state.tasks));SET('content',JSON.stringify(state.content))};
+async function sync(){
+  if(!LS('url')){$('#msg').textContent='Вебхук не підключено: справи зберігаються лише на цьому пристрої. Відкрий ⚙.';render();return}
+  $('#msg').textContent='Оновлюю...';
+  try{const d=await api({action:'list'});state.tasks=d.tasks||[];state.content=d.content||[];save();$('#msg').textContent='Оновлено '+new Date().toLocaleTimeString('uk');}
+  catch(e){$('#msg').textContent='Не вдалось оновити: '+e.message}
+  render();
+}
+function tabs(){
+  const t=[['tasks','Справи'],['today','Сьогодні'],['content','Контент']];
+  $('#tabs').innerHTML=t.map(([k,n])=>`<button class="${tab===k?'on':''}" data-t="${k}">${n}</button>`).join('');
+  $('#tabs').onclick=e=>{const k=e.target.dataset.t;if(k){tab=k;render()}};
+}
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function taskCard(t){
+  const late=t.status!=='зроблено'&&t.day&&t.day<today();
+  return `<div class="card ${t.status==='зроблено'?'done':''} ${late?'red':''}" data-id="${esc(t.id)}">
+  <div class="row"><input type="checkbox" ${t.status==='зроблено'?'checked':''} data-chk="${esc(t.id)}" style="width:22px;margin-top:3px"><div class="t" data-edit="${esc(t.id)}">${esc(t.title)}</div></div>
+  <div class="meta"><span class="chip">${esc(t.status)}</span>${t.day?`<span class="chip ${late?'bad':''}">${esc(t.day)}</span>`:''}
+  ${t.chat?(t.chatUrl?`<a href="${esc(t.chatUrl)}" target="_blank" rel="noopener">${esc(t.chat)}</a>`:esc(t.chat)):'<span style="color:var(--red)">чат не вказано</span>'}</div></div>`;
+}
+function render(){
+  tabs();
+  const m=$('#main');
+  if(tab==='content'){
+    if(!state.content.length){m.innerHTML='<p class="meta">Тут з\'являться пости з твоїх таблиць, коли вебхук віддаватиме розділ content.</p>';return}
+    const by={};state.content.forEach(c=>(by[c.network+' '+c.account]??=[]).push(c));
+    m.innerHTML=Object.entries(by).map(([k,a])=>`<div class="board">${esc(k)}</div>`+a.map(c=>`<div class="card"><div class="t">${esc(c.topic||c.text||'')}</div><div class="meta"><span class="chip ${c.published?'ok':''}">${esc(c.status)}</span>${esc(c.date||'')} ${esc(c.time||'')}</div></div>`).join('')).join('');
+    return;
+  }
+  let list=state.tasks;if(tab==='today')list=list.filter(t=>t.day===today()||(t.day&&t.day<today()&&t.status!=='зроблено'));
+  const by={};list.forEach(t=>(by[t.board||'без дошки']??=[]).push(t));
+  m.innerHTML=Object.keys(by).length?Object.entries(by).map(([b,a])=>`<div class="board">${esc(b)}</div>`+a.map(taskCard).join('')).join(''):'<p class="meta">Справ немає.</p>';
+  $('#boards').innerHTML=[...new Set(state.tasks.map(t=>t.board))].filter(Boolean).map(b=>`<option>${esc(b)}</option>`).join('');
+}
+$('#main').onclick=async e=>{
+  const c=e.target.dataset.chk,ed=e.target.dataset.edit;
+  if(c){const t=state.tasks.find(x=>x.id===c);t.status=e.target.checked?'зроблено':'треба зробити';await push(t);render()}
+  if(ed)open(state.tasks.find(x=>x.id===ed));
+};
+function open(t){
+  editing=t||null;const f=$('#f');f.reset();
+  ['title','board','status','day','chat','chatUrl','notes'].forEach(k=>f[k].value=t?.[k]||(k==='status'?'треба зробити':''));
+  $('#del').style.display=t?'':'none';$('#dlg').showModal();
+}
+async function push(t){save();try{await api({action:'upsert',task:t})}catch(e){$('#msg').textContent='Не збереглось у таблиці: '+e.message}}
+$('#add').onclick=()=>open(null);
+$('#cancel').onclick=()=>$('#dlg').close();
+$('#del').onclick=async()=>{state.tasks=state.tasks.filter(x=>x!==editing);save();try{await api({action:'delete',id:editing.id})}catch(e){}$('#dlg').close();render()};
+$('#f').onsubmit=async()=>{
+  const f=$('#f'),o=editing||{id:'t'+Date.now()};
+  ['title','board','status','day','chat','chatUrl','notes'].forEach(k=>o[k]=f[k].value);
+  if(!editing)state.tasks.push(o);await push(o);render();
+};
+$('#cfg').onclick=()=>{$('#url').value=LS('url')||'';$('#secret').value=LS('secret')||'';$('#cdlg').showModal()};
+$('#cdlg').onclose=()=>{SET('url',$('#url').value.trim());SET('secret',$('#secret').value);sync()};
+$('#sync').onclick=sync;
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+sync();
+</script>
+</body>
+</html>
